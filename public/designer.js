@@ -37,7 +37,7 @@ function mediaHelp(j) {
     if (!j.media) return 'Name a folder for this Journey\'s audio, images and clips, save, then upload files here.';
     return `Upload audio, images and clips to the cloud.${list}
       <button type="button" class="small" id="media-upload-btn">Upload files…</button>
-      <input type="file" id="media-upload" data-folder="${H.esc(j.media)}" multiple hidden accept=".mp4,.mp3,.wav,.m4a,.aac,.jpg,.jpeg,.png,.gif,.txt,.json">`;
+      <input type="file" id="media-upload" data-folder="${H.esc(j.media)}" multiple hidden accept=".mp4,.mov,.m4v,.webm,.mp3,.wav,.m4a,.aac,.jpg,.jpeg,.png,.gif,.txt,.json">`;
   }
   return D.open.mediaFolder ? `Files go in ${H.esc(D.open.mediaFolder)}.${list}` : 'A folder name under Liahona Data\\media for this Journey\'s audio, images and clips.';
 }
