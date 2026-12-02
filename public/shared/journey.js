@@ -459,6 +459,8 @@ export function validateJourney(j, ctx = {}) {
     for (const m of referencedMedia(j)) {
       if (!ctx.mediaFiles.has(m.file)) warn(m.path, `Media file "${m.file}" isn't in the media folder yet`);
       else if (m.path.endsWith('.image') && !/\.jpe?g$/i.test(m.file)) warn(m.path, `The balls show JPEG pictures only: upload "${m.file}" again (the Manager saves it as .jpg) and pick the .jpg`);
+      else if (m.path.endsWith('.clip') && /\.(mp3|wav|m4a|aac)$/i.test(m.file)) warn(m.path, `"${m.file}" is audio, but this is a Clip (video) field. Put it in an Audio field instead (an Audio clue task, or Audio in a Brief)`);
+      else if (m.path.endsWith('.audio') && /\.(mp4|mov|m4v|webm)$/i.test(m.file)) warn(m.path, `"${m.file}" is a video, but this is an Audio field. Put it in a Clip field instead (a Watch a clip task, or Clip in a Brief)`);
       else if (m.path.endsWith('.audio') && !/\.(mp3|wav)$/i.test(m.file)) warn(m.path, `The balls play MP3 and WAV only: convert "${m.file}" to MP3`);
       else if (m.path.endsWith('.clip') && !ctx.mediaFiles.has(m.file.replace(/\.[^.]+$/, '') + '.lmv')) warn(m.path, `"${m.file}" isn't ready for the balls: upload it again (the Manager makes a ball copy, ${m.file.replace(/\.[^.]+$/, '')}.lmv)`);
     }

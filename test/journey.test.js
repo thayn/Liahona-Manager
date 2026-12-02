@@ -151,3 +151,13 @@ test('replays wait for the hint timer too', () => {
   j.stages[1].tasks[3].hint_after = 30;
   assert.ok(validateJourney(j).some(i => i.level === 'warning' && i.path === 'stages.1.tasks.3.hint_after'));
 });
+
+test('media in the wrong kind of field gets a plain message', async () => {
+  const { validateJourney } = await import('../public/shared/journey.js');
+  const j = { format: 1, id: 'm', title: 'M', media: 'm', stages: [{ id: 's', title: 'S', tasks: [
+    { type: 'clip', clip: 'song.mp3' }, { type: 'audio_clue', audio: 'movie.mp4' }] }] };
+  const msgs = validateJourney(j, { mediaFiles: new Set(['song.mp3', 'movie.mp4']) }).map(i => i.message).join('\n');
+  assert.match(msgs, /"song\.mp3" is audio, but this is a Clip/);
+  assert.match(msgs, /"movie\.mp4" is a video, but this is an Audio field/);
+  assert.doesNotMatch(msgs, /song\.lmv/);
+});
