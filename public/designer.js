@@ -269,8 +269,18 @@ function travelBlock(tr, path, title) {
 function placeDatalist() {
   return `<datalist id="place-keys">${H.state().places.map(p => `<option value="${esc(p.key)}">${esc(p.name)}</option>`).join('')}</datalist>`;
 }
+// Each media field only offers files of its kind, so audio can't land in a Clip field by accident.
+const MEDIA_KIND = {
+  image: [/\.jpe?g$/i, 'picture (.jpg)'],
+  audio: [/\.(mp3|wav)$/i, 'audio (.mp3)'],
+  clip: [/\.(mp4|mov|m4v|webm)$/i, 'video (.mp4)']
+};
 function mediaInput(path, v) {
-  return `${input(path, v, 'list="media-files" placeholder="file name"')}<datalist id="media-files">${(D.open.mediaFiles || []).map(f => `<option value="${esc(f)}">`).join('')}</datalist>`;
+  const kind = path.split('.').at(-1);
+  const [re, what] = MEDIA_KIND[kind] || [/./, 'file'];
+  const files = (D.open.mediaFiles || []).filter(f => re.test(f) && !/\.lmv(\.wav)?$/i.test(f));
+  const id = `media-files-${kind}`;
+  return `${input(path, v, `list="${id}" placeholder="${what} file name"`)}<datalist id="${id}">${files.map(f => `<option value="${esc(f)}">`).join('')}</datalist>`;
 }
 
 function taskCard(t, p, ti, n) {
