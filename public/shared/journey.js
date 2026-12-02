@@ -460,6 +460,7 @@ export function validateJourney(j, ctx = {}) {
       if (!ctx.mediaFiles.has(m.file)) warn(m.path, `Media file "${m.file}" isn't in the media folder yet`);
       else if (m.path.endsWith('.image') && !/\.jpe?g$/i.test(m.file)) warn(m.path, `The balls show JPEG pictures only: upload "${m.file}" again (the Manager saves it as .jpg) and pick the .jpg`);
       else if (m.path.endsWith('.audio') && !/\.(mp3|wav)$/i.test(m.file)) warn(m.path, `The balls play MP3 and WAV only: convert "${m.file}" to MP3`);
+      else if (m.path.endsWith('.clip') && !ctx.mediaFiles.has(m.file.replace(/\.[^.]+$/, '') + '.lmv')) warn(m.path, `"${m.file}" isn't ready for the balls: upload it again (the Manager makes a ball copy, ${m.file.replace(/\.[^.]+$/, '')}.lmv)`);
     }
   }
 

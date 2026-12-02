@@ -285,21 +285,93 @@ async function ballImage(file) {
   return new File([blob], name, { type: 'image/jpeg' });
 }
 
+/**
+ * Videos for the balls: frames as JPEG (12 per second, fitted in 560 px) packed into
+ * one .lmv file, plus the soundtrack as 22 kHz mono WAV. The ball's hardware decodes
+ * the JPEGs; see the firmware's video.c for the layout. Returns [lmv, wav?] Files.
+ */
+const VIDEO_FPS = 12, VIDEO_BOX = 560, VIDEO_MAX_S = 180, VIDEO_RATE = 22050;
+async function ballVideo(file, progress) {
+  const base = file.name.replace(/\.[^.]+$/, '');
+  const url = URL.createObjectURL(file);
+  try {
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('this browser can\'t open that video')); });
+    const dur = Math.min(v.duration || 0, VIDEO_MAX_S);
+    if (!dur) throw new Error('the video has no length');
+    const k = Math.min(1, VIDEO_BOX / Math.max(v.videoWidth, v.videoHeight));
+    const w = Math.max(16, Math.floor(v.videoWidth * k / 16) * 16), h = Math.max(16, Math.floor(v.videoHeight * k / 16) * 16);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    const n = Math.max(1, Math.ceil(dur * VIDEO_FPS));
+    const frames = [];
+    for (let i = 0; i < n; i++) {
+      const t = Math.min(dur - 0.001, i / VIDEO_FPS);
+      await new Promise(res => { const done = () => { v.removeEventListener('seeked', done); res(); }; v.addEventListener('seeked', done); v.currentTime = t; setTimeout(done, 1500); });
+      g.drawImage(v, 0, 0, w, h);
+      const b = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.72));
+      frames.push(new Uint8Array(await b.arrayBuffer()));
+      if (i % 24 === 0) progress?.(Math.round(i * 100 / n));
+    }
+    // .lmv: 32-byte header, index (offset, size) per frame, then the JPEGs
+    const indexOff = 32, dataOff = indexOff + n * 8;
+    const total = dataOff + frames.reduce((a, f) => a + f.length, 0);
+    const out = new Uint8Array(total), dv = new DataView(out.buffer);
+    out.set([76, 77, 86, 49], 0);                           // "LMV1"
+    dv.setUint16(4, w, true); dv.setUint16(6, h, true); dv.setUint16(8, VIDEO_FPS, true);
+    dv.setUint32(12, n, true); dv.setUint32(16, Math.round(dur * 1000), true); dv.setUint32(20, indexOff, true);
+    let off = dataOff;
+    frames.forEach((f, i) => { dv.setUint32(indexOff + i * 8, off, true); dv.setUint32(indexOff + i * 8 + 4, f.length, true); out.set(f, off); off += f.length; });
+    const files = [new File([out], `${base}.lmv`, { type: 'application/octet-stream' })];
+    // soundtrack (a silent video simply has none)
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const buf = await ac.decodeAudioData(await file.arrayBuffer());
+      ac.close?.();
+      const len = Math.ceil(Math.min(buf.duration, dur) * VIDEO_RATE);
+      const oc = new OfflineAudioContext(1, len, VIDEO_RATE);
+      const src = oc.createBufferSource(); src.buffer = buf; src.connect(oc.destination); src.start();
+      const pcm = (await oc.startRendering()).getChannelData(0);
+      const wav = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+      const str = (o, s) => [...s].forEach((ch, i) => wav.setUint8(o + i, ch.charCodeAt(0)));
+      str(0, 'RIFF'); wav.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVEfmt ');
+      wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+      wav.setUint32(24, VIDEO_RATE, true); wav.setUint32(28, VIDEO_RATE * 2, true); wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+      str(36, 'data'); wav.setUint32(40, pcm.length * 2, true);
+      for (let i = 0; i < pcm.length; i++) wav.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 32767, true);
+      files.push(new File([wav.buffer], `${base}.lmv.wav`, { type: 'audio/wav' }));
+    } catch { /* no soundtrack */ }
+    return files;
+  } finally { URL.revokeObjectURL(url); }
+}
+
 export async function uploadMedia(input) {
   const folder = input.dataset.folder;
   const files = [...input.files];
   input.value = '';
   if (!folder) return H.toast('Set the Journey\'s media folder name first, and save', true);
   let done = 0;
+  const put = async (f) => {
+    H.toast(`Uploading ${f.name}…`);
+    const { url } = await H.api('POST', `/api/media/${encodeURIComponent(folder)}/upload-url`, { name: f.name, type: f.type });
+    const res = await fetch(url, { method: 'PUT', body: f, headers: f.type ? { 'Content-Type': f.type } : {} });
+    if (!res.ok) throw new Error(`upload failed (${res.status})`);
+    await H.api('POST', `/api/media/${encodeURIComponent(folder)}/uploaded`, { name: f.name });
+  };
   for (const orig of files) {
     try {
+      if (/^video\//.test(orig.type) || /\.(mp4|mov|m4v|webm)$/i.test(orig.name)) {
+        await put(orig);                                   // the original, for previews
+        H.toast(`Preparing ${orig.name} for the balls… (keep this tab open)`);
+        const extra = await ballVideo(orig, p => H.toast(`Preparing ${orig.name}: ${p}%`));
+        for (const f of extra) await put(f);
+        done++;
+        continue;
+      }
       const f = await ballImage(orig);
       if (f !== orig && f.name !== orig.name) H.toast(`${orig.name} is saved as ${f.name} (the balls show JPEG)`);
-      H.toast(`Uploading ${f.name}…`);
-      const { url } = await H.api('POST', `/api/media/${encodeURIComponent(folder)}/upload-url`, { name: f.name, type: f.type });
-      const res = await fetch(url, { method: 'PUT', body: f, headers: f.type ? { 'Content-Type': f.type } : {} });
-      if (!res.ok) throw new Error(`upload failed (${res.status})`);
-      await H.api('POST', `/api/media/${encodeURIComponent(folder)}/uploaded`, { name: f.name });
+      await put(f);
       done++;
     } catch (e) { H.toast(`${orig.name}: ${e.message}`, true); }
   }
