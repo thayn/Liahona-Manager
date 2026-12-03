@@ -258,3 +258,9 @@ test('cloud: balls get presigned S3 links for firmware, and the key stays privat
   r = await call('DELETE', '/api/ball/firmware?project=liahona_fw_34c', { as: admin });
   assert.equal((await call('GET', `/api/ball/package?key=${key}&fw=liahona_fw_34c`)).data.firmware, null);
 });
+
+test('cloud: SD card package for the chosen journey (planners can download it)', async () => {
+  const { call } = fakeCloud();
+  let r = await call('GET', '/api/ball/sd', { as: planner });
+  assert.equal(r.status, 400, 'no journey chosen yet');
+});
