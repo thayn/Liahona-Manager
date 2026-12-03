@@ -366,6 +366,7 @@ export async function uploadMedia(input) {
         H.toast(`Preparing ${orig.name} for the balls… (keep this tab open)`);
         const extra = await ballVideo(orig, p => H.toast(`Preparing ${orig.name}: ${p}%`));
         for (const f of extra) await put(f);
+        if (extra.length < 2) H.toast(`${orig.name}: no soundtrack could be made in this browser, so the ball will play it silent. If it has sound, upload it again from Chrome on a computer.`, true);
         done++;
         continue;
       }
