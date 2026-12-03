@@ -244,4 +244,17 @@ test('cloud: balls get presigned S3 links for firmware, and the key stays privat
   assert.ok(r.data.firmware.url.startsWith('https://media.test/get/_firmware/liahona_fw-0.5.0-'));
   assert.deepEqual(r.data.files.map(f => f.path), ['roster.json']);
   assert.equal((await call('GET', '/api/ball/package?key=nope')).status, 401);
+
+  // a 3.4C build goes to 3.4C balls only; 4C balls (and old ones that don't say) keep the 4C build
+  const small = Buffer.from(img); small.fill(0, 80, 112); small.write('liahona_fw_34c', 80); small.fill(0, 48, 80); small.write('0.6.0', 48);
+  r = await call('POST', '/api/ball/firmware', { as: admin, body: { name: 'liahona_fw_34c.bin', data: small.toString('base64') } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.boards.map(b => b.firmware?.version), ['0.5.0', '0.6.0']);
+  assert.equal((await call('GET', `/api/ball/package?key=${key}`)).data.firmware.version, '0.5.0');
+  assert.equal((await call('GET', `/api/ball/package?key=${key}&fw=liahona_fw`)).data.firmware.version, '0.5.0');
+  assert.equal((await call('GET', `/api/ball/package?key=${key}&fw=liahona_fw_34c`)).data.firmware.version, '0.6.0');
+  const other = Buffer.from(img); other.write('base_station\0', 80);
+  assert.equal((await call('POST', '/api/ball/firmware', { as: admin, body: { name: 'x.bin', data: other.toString('base64') } })).status, 400);
+  r = await call('DELETE', '/api/ball/firmware?project=liahona_fw_34c', { as: admin });
+  assert.equal((await call('GET', `/api/ball/package?key=${key}&fw=liahona_fw_34c`)).data.firmware, null);
 });

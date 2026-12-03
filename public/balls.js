@@ -18,7 +18,7 @@ export async function renderBalls(root) {
     return;
   }
   const admin = can('admin');
-  const fw = ball.firmware;
+  const boards = ball.boards || [{ project: 'liahona_fw', label: '4C board (175 mm ball)', firmware: ball.firmware }];
   root.innerHTML = `
     <div class="panel">
       <h3>Balls over Wi-Fi</h3>
@@ -34,13 +34,16 @@ export async function renderBalls(root) {
       <p class="hint">Audio in the Journey's media folder goes too (MP3 and WAV).</p>
 
       <h4>Firmware</h4>
-      <p>${fw ? `Version <strong class="mono">${esc(fw.version)}</strong>, ${kb(fw.size)}, uploaded ${esc(new Date(fw.at).toLocaleString())}` : '<span class="muted">None uploaded. The balls keep the firmware they have.</span>'}</p>
+      <p class="hint">Each board needs its own build. Upload either one here: the Manager tells them apart, and a ball only ever gets the build for its own board.</p>
+      ${boards.map(bd => `<p><strong>${esc(bd.label)}</strong>: ${bd.firmware
+        ? `version <strong class="mono">${esc(bd.firmware.version)}</strong>, ${kb(bd.firmware.size)}, uploaded ${esc(new Date(bd.firmware.at).toLocaleString())}
+           ${admin ? `<button class="small ghost" data-fw-clear="${esc(bd.project)}">Stop offering it</button>` : ''}`
+        : '<span class="muted">none uploaded; these balls keep what they have</span>'}</p>`).join('')}
       ${admin ? `<div class="row">
         <input type="file" id="ball-fw-file" accept=".bin" class="grow">
         <button class="primary" id="ball-fw-upload">Upload</button>
-        ${fw ? '<button class="small ghost" id="ball-fw-clear">Stop offering it</button>' : ''}
       </div>
-      <p class="hint">Use <span class="mono">firmware/build/liahona_fw.bin</span> from your build. A ball installs it only if the version differs from what it runs, and goes back to its old firmware if the new one doesn't start.</p>` : ''}
+      <p class="hint">Use <span class="mono">firmware/build/liahona_fw.bin</span> (4C) or <span class="mono">firmware/build/liahona_fw_34c.bin</span> (3.4C). A ball installs it only if the version differs from what it runs, and goes back to its old firmware if the new one doesn't start.</p>` : ''}
 
       ${admin ? `<h4>Wi-Fi file for the SD cards</h4>
       <p class="hint">Each ball reads <span class="mono">liahona/wifi.json</span> on its SD card. Make it once and copy it to every ball. Use a 2.4 GHz network; the balls can't see 5 GHz.</p>
@@ -94,14 +97,15 @@ export async function renderBalls(root) {
     try {
       const data = await toBase64(f);
       const r = await H.api('POST', '/api/ball/firmware', { name: f.name, data });
-      H.toast(`Firmware ${r.firmware.version} is ready for the balls`);
+      const got = (r.boards || []).filter(b => b.firmware).sort((a, b) => b.firmware.at.localeCompare(a.firmware.at))[0];
+      H.toast(got ? `Firmware ${got.firmware.version} is ready for the ${got.label}` : 'Firmware uploaded');
       renderBalls(root);
     } catch (err) { H.toast(err.message, true); btn.disabled = false; btn.textContent = 'Upload'; }
   });
-  $('#ball-fw-clear')?.addEventListener('click', async () => {
+  root.querySelectorAll('[data-fw-clear]').forEach(btn => btn.addEventListener('click', async () => {
     if (!confirm('Stop offering this firmware? Balls keep what they already have.')) return;
-    try { await H.api('DELETE', '/api/ball/firmware'); renderBalls(root); } catch (err) { H.toast(err.message, true); }
-  });
+    try { await H.api('DELETE', `/api/ball/firmware?project=${encodeURIComponent(btn.dataset.fwClear)}`); renderBalls(root); } catch (err) { H.toast(err.message, true); }
+  }));
   $('#ball-newkey').addEventListener('click', async () => {
     if (ball.hasKey && !confirm('Make a new ball key? Every wifi.json made before stops working until you copy the new one to the balls.')) return;
     try { await H.api('POST', '/api/ball/key'); renderBalls(root); } catch (err) { H.toast(err.message, true); }
