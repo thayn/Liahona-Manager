@@ -31,7 +31,11 @@ export async function renderBalls(root) {
           </select>
         </label>
       </div>
-      <p class="hint">Audio in the Journey's media folder goes too (MP3 and WAV).</p>
+      <p class="hint">Audio, pictures and clips in the Journey's media folder go too.</p>
+      <div class="row">
+        <button class="small" id="ball-sd-zip"${ball.journeyId ? '' : ' disabled'}>Download for SD card (.zip)</button>
+      </div>
+      <p class="hint">Everything a ball would download over Wi-Fi, in one zip: unzip it onto the card so <span class="mono">liahona/journey.json</span> lands in the card's <span class="mono">liahona</span> folder. Keep the card's own <span class="mono">wifi.json</span> and <span class="mono">ball_id.txt</span>.</p>
 
       <h4>Firmware</h4>
       <p class="hint">Each board needs its own build. Upload either one here: the Manager tells them apart, and a ball only ever gets the build for its own board.</p>
@@ -83,9 +87,39 @@ export async function renderBalls(root) {
     catch (err) { if (w) w.close(); H.toast(err.message, true); }
   }));
   $('#ball-journey').addEventListener('change', async (e) => {
-    try { await H.api('PATCH', '/api/ball', { journeyId: e.target.value || null }); H.toast('The balls will get this Journey on their next update'); }
+    try { await H.api('PATCH', '/api/ball', { journeyId: e.target.value || null }); H.toast('The balls will get this Journey on their next update'); const z = $('#ball-sd-zip'); if (z) z.disabled = !e.target.value; }
     catch (err) { H.toast(err.message, true); renderBalls(root); }
   });
+  $('#ball-sd-zip')?.addEventListener('click', async () => {
+    const btn = $('#ball-sd-zip');
+    btn.disabled = true;
+    try {
+      const pkg = await H.api('GET', '/api/ball/sd');
+      const enc = new TextEncoder(), out = [];
+      let i = 0;
+      for (const f of pkg.files) {
+        btn.textContent = `Getting ${++i} of ${pkg.files.length}…`;
+        let data;
+        if (f.text != null) data = enc.encode(f.text);
+        else {
+          const r = await fetch(f.url);
+          if (!r.ok) throw new Error(`Couldn't get ${f.path} (${r.status})`);
+          data = new Uint8Array(await r.arrayBuffer());
+        }
+        out.push({ path: `liahona/${f.path}`, data });
+      }
+      btn.textContent = 'Zipping…';
+      const { makeZip } = await import('./zip.js');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(makeZip(out));
+      a.download = `liahona-sd-${(pkg.journey || 'journey').replace(/[^\w-]+/g, '_')}.zip`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      H.toast(`${pkg.files.length} files for "${pkg.journeyTitle}"`);
+    } catch (err) { H.toast(err.message, true); }
+    btn.disabled = false; btn.textContent = 'Download for SD card (.zip)';
+  });
+
   if (!admin) return;
 
   $('#ball-fw-upload').addEventListener('click', async () => {
