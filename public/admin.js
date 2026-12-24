@@ -1,3 +1,4 @@
+import { FRAMINGS, frameRect, FRAMING_CODE, POSITION_CODE } from '/shared/framing.js';
 // Screens added for the cloud manager: Sign-ups, Users, Event settings,
 // the camp laptop panel, sign-in codes, person details, and media uploads.
 
@@ -286,12 +287,14 @@ async function ballImage(file) {
 }
 
 /**
- * Videos for the balls: frames as JPEG (12 per second, fitted in 560 px) packed into
- * one .lmv file, plus the soundtrack as 22 kHz mono WAV. The ball's hardware decodes
- * the JPEGs; see the firmware's video.c for the layout. Returns [lmv, wav?] Files.
+ * Videos for the balls: frames as JPEG (12 per second) packed into one .lmv file,
+ * plus the soundtrack as 22 kHz mono WAV. Each frame is cut and sized for the round
+ * screen as chosen on upload (Fill / Balanced / Whole picture, see shared/framing.js);
+ * the ball shows it centred. The ball's hardware decodes the JPEGs; see the
+ * firmware's video.c for the layout. Returns [lmv, wav?] Files.
  */
-const VIDEO_FPS = 12, VIDEO_BOX = 560, VIDEO_MAX_S = 180, VIDEO_RATE = 22050;
-async function ballVideo(file, progress) {
+const VIDEO_FPS = 12, VIDEO_MAX_S = 180, VIDEO_RATE = 22050;
+export async function ballVideo(file, progress, choice = { framing: 'balanced', position: 'centre' }) {
   const base = file.name.replace(/\.[^.]+$/, '');
   const url = URL.createObjectURL(file);
   try {
@@ -300,8 +303,8 @@ async function ballVideo(file, progress) {
     await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('this browser can\'t open that video')); });
     const dur = Math.min(v.duration || 0, VIDEO_MAX_S);
     if (!dur) throw new Error('the video has no length');
-    const k = Math.min(1, VIDEO_BOX / Math.max(v.videoWidth, v.videoHeight));
-    const w = Math.max(16, Math.floor(v.videoWidth * k / 16) * 16), h = Math.max(16, Math.floor(v.videoHeight * k / 16) * 16);
+    const r = frameRect(v.videoWidth, v.videoHeight, choice.framing, choice.position);
+    const w = r.w, h = r.h;
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d');
     const n = Math.max(1, Math.ceil(dur * VIDEO_FPS));
@@ -309,7 +312,7 @@ async function ballVideo(file, progress) {
     for (let i = 0; i < n; i++) {
       const t = Math.min(dur - 0.001, i / VIDEO_FPS);
       await new Promise(res => { const done = () => { v.removeEventListener('seeked', done); res(); }; v.addEventListener('seeked', done); v.currentTime = t; setTimeout(done, 1500); });
-      g.drawImage(v, 0, 0, w, h);
+      g.drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, w, h);
       const b = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.72));
       frames.push(new Uint8Array(await b.arrayBuffer()));
       if (i % 24 === 0) progress?.(Math.round(i * 100 / n));
@@ -321,6 +324,7 @@ async function ballVideo(file, progress) {
     out.set([76, 77, 86, 49], 0);                           // "LMV1"
     dv.setUint16(4, w, true); dv.setUint16(6, h, true); dv.setUint16(8, VIDEO_FPS, true);
     dv.setUint32(12, n, true); dv.setUint32(16, Math.round(dur * 1000), true); dv.setUint32(20, indexOff, true);
+    out[24] = FRAMING_CODE[choice.framing] || 0; out[25] = POSITION_CODE[choice.position] ?? 1;   // the ball ignores these
     let off = dataOff;
     frames.forEach((f, i) => { dv.setUint32(indexOff + i * 8, off, true); dv.setUint32(indexOff + i * 8 + 4, f.length, true); out.set(f, off); off += f.length; });
     const files = [new File([out], `${base}.lmv`, { type: 'application/octet-stream' })];
@@ -346,43 +350,202 @@ async function ballVideo(file, progress) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+const isVideo = (f) => /^video\//.test(f.type) || /\.(mp4|mov|m4v|webm)$/i.test(f.name);
+
+async function putMedia(folder, f) {
+  H.toast(`Uploading ${f.name}…`);
+  const { url } = await H.api('POST', `/api/media/${encodeURIComponent(folder)}/upload-url`, { name: f.name, type: f.type });
+  const res = await fetch(url, { method: 'PUT', body: f, headers: f.type ? { 'Content-Type': f.type } : {} });
+  if (!res.ok) throw new Error(`upload failed (${res.status})`);
+  await H.api('POST', `/api/media/${encodeURIComponent(folder)}/uploaded`, { name: f.name });
+}
+
+/** Convert a video for the balls with the chosen framing and upload the ball copy. */
+async function makeBallCopy(folder, orig, choice) {
+  H.toast(`Preparing ${orig.name} for the balls… (keep this tab open)`);
+  const extra = await ballVideo(orig, p => H.toast(`Preparing ${orig.name}: ${p}%`), choice);
+  for (const f of extra) await putMedia(folder, f);
+  if (extra.length < 2) H.toast(`${orig.name}: no soundtrack could be made in this browser, so the ball will play it silent. If it has sound, upload it again from Chrome on a computer.`, true);
+}
+
 export async function uploadMedia(input) {
   const folder = input.dataset.folder;
   const files = [...input.files];
   input.value = '';
   if (!folder) return H.toast('Set the Journey\'s media folder name first, and save', true);
   let done = 0;
-  const put = async (f) => {
-    H.toast(`Uploading ${f.name}…`);
-    const { url } = await H.api('POST', `/api/media/${encodeURIComponent(folder)}/upload-url`, { name: f.name, type: f.type });
-    const res = await fetch(url, { method: 'PUT', body: f, headers: f.type ? { 'Content-Type': f.type } : {} });
-    if (!res.ok) throw new Error(`upload failed (${res.status})`);
-    await H.api('POST', `/api/media/${encodeURIComponent(folder)}/uploaded`, { name: f.name });
-  };
   for (const orig of files) {
     try {
-      if (/^video\//.test(orig.type) || /\.(mp4|mov|m4v|webm)$/i.test(orig.name)) {
-        await put(orig);                                   // the original, for previews
-        H.toast(`Preparing ${orig.name} for the balls… (keep this tab open)`);
-        const extra = await ballVideo(orig, p => H.toast(`Preparing ${orig.name}: ${p}%`));
-        for (const f of extra) await put(f);
-        if (extra.length < 2) H.toast(`${orig.name}: no soundtrack could be made in this browser, so the ball will play it silent. If it has sound, upload it again from Chrome on a computer.`, true);
+      if (isVideo(orig)) {
+        const choice = await chooseFraming(orig);
+        if (!choice) continue;                             // cancelled
+        await putMedia(folder, orig);                      // the original: kept for previews and re-framing
+        await makeBallCopy(folder, orig, choice);
         done++;
         continue;
       }
       const f = await ballImage(orig);
       if (f !== orig && f.name !== orig.name) H.toast(`${orig.name} is saved as ${f.name} (the balls show JPEG)`);
-      await put(f);
+      await putMedia(folder, f);
       done++;
     } catch (e) { H.toast(`${orig.name}: ${e.message}`, true); }
   }
   if (done) { H.toast(`Uploaded ${done} file${done > 1 ? 's' : ''}`); document.dispatchEvent(new CustomEvent('media-uploaded')); }
 }
 
+/** Re-frame a clip that's already uploaded: fetch its kept original and convert again. */
+export async function reframeMedia(folder, name) {
+  try {
+    H.toast(`Opening ${name}…`);
+    const { url } = await H.api('GET', `/api/media/${encodeURIComponent(folder)}/${encodeURIComponent(name)}`);
+    const current = await currentFraming(folder, name);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`couldn't fetch the original (${res.status})`);
+    const blob = await res.blob();
+    const orig = new File([blob], name, { type: blob.type || 'video/mp4' });
+    const choice = await chooseFraming(orig, current);
+    if (!choice) return;
+    await makeBallCopy(folder, orig, choice);
+    H.toast(`${name}: new ball copy saved (${FRAMINGS[choice.framing].label})`);
+    document.dispatchEvent(new CustomEvent('media-uploaded'));
+  } catch (e) { H.toast(`${name}: ${e.message}`, true); }
+}
+
+/** What the clip's ball copy was made with, read from the first bytes of its .lmv. */
+async function currentFraming(folder, name) {
+  try {
+    const lmv = name.replace(/\.[^.]+$/, '') + '.lmv';
+    const { url } = await H.api('GET', `/api/media/${encodeURIComponent(folder)}/${encodeURIComponent(lmv)}`);
+    const res = await fetch(url, { headers: { Range: 'bytes=0-31' } });
+    if (!res.ok) return null;
+    const b = new Uint8Array(await res.arrayBuffer());
+    const framing = Object.keys(FRAMING_CODE).find(k => FRAMING_CODE[k] === b[24]);
+    const position = Object.keys(POSITION_CODE).find(k => POSITION_CODE[k] === b[25]);
+    return framing ? { framing, position: position || 'centre' } : { old: true };
+  } catch { return null; }
+}
+
+// ---------------------------------------------------------------- framing dialog
+
+const LAST = 'liahona.framing';
+const PREVIEW = 220;                                         // canvas size of each round preview
+
+/**
+ * Ask how a video should be framed on the round screen. Shows the three choices as
+ * round previews from one frame (scrub to pick the frame). Resolves {framing, position}
+ * or null if cancelled.
+ */
+export function chooseFraming(file, current = null) {
+  const esc = H.esc;
+  let pick;
+  try { pick = JSON.parse(localStorage.getItem(LAST)) || {}; } catch { pick = {}; }
+  if (current?.framing) pick = { ...current };
+  pick.framing = FRAMINGS[pick.framing] ? pick.framing : 'balanced';
+  pick.position = ['start', 'centre', 'end'].includes(pick.position) ? pick.position : 'centre';
+
+  const url = URL.createObjectURL(file);
+  const d = document.getElementById('dialog');
+  d.innerHTML = `
+    <div class="framing">
+      <div class="row" style="justify-content:space-between"><h3>How should “${esc(file.name)}” look on the ball?</h3></div>
+      ${current?.old ? '<p class="hint">Its ball copy was made the old way (shrunk to fit 560 px). Pick a framing to make a new one.</p>'
+        : current?.framing ? `<p class="hint">Its ball copy now uses <strong>${FRAMINGS[current.framing].label}</strong>.</p>` : ''}
+      <div class="framing-choices">
+        ${Object.entries(FRAMINGS).map(([k, f]) => `
+          <label class="framing-choice" data-fr="${k}">
+            <canvas width="${PREVIEW}" height="${PREVIEW}" data-canvas="${k}"></canvas>
+            <span><input type="radio" name="framing" value="${k}"${k === pick.framing ? ' checked' : ''}> <strong>${f.label}</strong></span>
+            <span class="hint">${f.help}</span>
+            <span class="hint" data-size="${k}"></span>
+          </label>`).join('')}
+      </div>
+      <div class="row framing-pos" id="fr-pos">
+        <span class="hint" id="fr-pos-label">Keep the</span>
+        ${['start', 'centre', 'end'].map(p => `<button type="button" class="small" data-pos="${p}"></button>`).join('')}
+      </div>
+      <label class="framing-scrub"><span class="hint">Preview at <span id="fr-time">0:00</span></span>
+        <input type="range" id="fr-scrub" min="0" max="1" step="0.1" value="0"></label>
+      <p class="hint" id="fr-note"></p>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="small" id="fr-cancel">Cancel</button>
+        <button type="button" class="primary" id="fr-ok" disabled>Make the ball copy</button>
+      </div>
+    </div>`;
+
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  const $d = (sel) => d.querySelector(sel);
+  const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+
+  function draw() {
+    if (!v.videoWidth) return;
+    for (const k of Object.keys(FRAMINGS)) {
+      const c = $d(`[data-canvas="${k}"]`), g = c.getContext('2d');
+      const r = frameRect(v.videoWidth, v.videoHeight, k, pick.position);
+      const s = PREVIEW / 720;
+      g.fillStyle = '#000'; g.fillRect(0, 0, PREVIEW, PREVIEW);
+      g.drawImage(v, r.sx, r.sy, r.sw, r.sh, (720 - r.w) / 2 * s, (720 - r.h) / 2 * s, r.w * s, r.h * s);
+      $d(`[data-size="${k}"]`).textContent = `${r.w} × ${r.h}${r.cropped ? '' : ', nothing cut'}`;
+    }
+    const r = frameRect(v.videoWidth, v.videoHeight, pick.framing, pick.position);
+    const tall = v.videoHeight > v.videoWidth;
+    const names = tall ? { start: 'Top', centre: 'Middle', end: 'Bottom' } : { start: 'Left', centre: 'Centre', end: 'Right' };
+    $d('#fr-pos').hidden = !r.cropped;
+    for (const b of d.querySelectorAll('[data-pos]')) {
+      b.textContent = names[b.dataset.pos];
+      b.classList.toggle('primary', b.dataset.pos === pick.position);
+    }
+    $d('#fr-pos-label').textContent = tall ? 'Keep the' : 'Keep the';
+    for (const el of d.querySelectorAll('.framing-choice')) el.classList.toggle('on', el.dataset.fr === pick.framing);
+    const mins = Math.min(v.duration || 0, VIDEO_MAX_S) / 60;
+    const mbPerMin = (r.w * r.h) / (720 * 720) * 45;          // rough: a full 720 frame ~65 KB at 12 fps
+    $d('#fr-note').textContent = `Roughly ${Math.max(1, Math.round(mbPerMin * mins))} MB on the ball${v.duration > VIDEO_MAX_S ? `; only the first ${VIDEO_MAX_S / 60} minutes are used` : ''}.`;
+  }
+
+  return new Promise((resolve) => {
+    let result = null;
+    const live = new AbortController();                       // the dialog element is shared: drop our listeners on close
+    const signal = live.signal;
+    const finish = () => { live.abort(); URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); resolve(result); };
+    d.addEventListener('close', finish, { once: true });
+
+    v.addEventListener('loadeddata', () => {
+      const scrub = $d('#fr-scrub');
+      scrub.max = String(Math.max(0.1, (v.duration || 1) - 0.1));
+      const start = Math.min((v.duration || 0) * 0.25, 20);
+      scrub.value = String(start);
+      v.currentTime = start;
+      $d('#fr-ok').disabled = false;
+    }, { once: true });
+    v.addEventListener('seeked', () => { $d('#fr-time').textContent = mmss(v.currentTime); draw(); });
+    v.addEventListener('error', () => { $d('#fr-note').textContent = 'This browser can\'t open that video. Try Chrome on a computer.'; });
+
+    d.addEventListener('input', (ev) => {
+      ev.stopPropagation();
+      if (ev.target.id === 'fr-scrub') v.currentTime = Number(ev.target.value);
+      if (ev.target.name === 'framing') { pick.framing = ev.target.value; draw(); }
+    }, { signal });
+    d.addEventListener('change', (ev) => ev.stopPropagation(), { signal });   // keep the page's own handlers out of it
+    d.addEventListener('click', (ev) => {
+      const t = ev.target.closest('button');
+      if (!t) return;
+      if (t.dataset.pos) { pick.position = t.dataset.pos; draw(); }
+      if (t.id === 'fr-cancel') d.close();
+      if (t.id === 'fr-ok') {
+        result = { framing: pick.framing, position: pick.position };
+        try { localStorage.setItem(LAST, JSON.stringify(result)); } catch { /* private mode */ }
+        d.close();
+      }
+    }, { signal });
+    d.showModal();
+  });
+}
+
 // ================================================================ Events
 
 export async function extraClick(t) {
   const S = H.state();
+  if (t.dataset.reframe) { await reframeMedia(t.dataset.folder, t.dataset.reframe); return true; }
   if (t.dataset.sfilter) { X.signupFilter = t.dataset.sfilter; H.rerender(); return true; }
   if (t.dataset.signup) { X.openSignup = X.openSignup === t.dataset.signup ? null : t.dataset.signup; H.rerender(); return true; }
   if (t.dataset.approve) {

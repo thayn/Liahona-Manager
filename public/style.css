@@ -291,3 +291,16 @@ button.big { display: block; width: 100%; margin-top: 10px; padding: 16px; font-
 @media (max-width: 700px) {
   #tab-places table { display: block; overflow-x: auto; }
 }
+
+/* ---------- video framing dialog ---------- */
+.dialog:has(.framing) { width: min(800px, 96vw); }
+.framing h3 { margin: 0 0 6px; }
+.framing-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 12px 0; }
+.framing-choice { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; text-align: center; }
+.framing-choice.on { border-color: var(--gold); background: var(--surface-2); }
+.framing-choice canvas { width: 100%; max-width: 220px; aspect-ratio: 1; border-radius: 50%; background: #000; box-shadow: 0 0 0 3px var(--gold-deep); }
+.framing-choice.on canvas { box-shadow: 0 0 0 3px var(--gold); }
+.framing-pos { gap: 6px; align-items: center; }
+.framing-scrub { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.framing-scrub input { width: 100%; }
+@media (max-width: 600px) { .framing-choices { grid-template-columns: 1fr; } .framing-choice canvas { max-width: 160px; } }

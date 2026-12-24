@@ -35,7 +35,9 @@ function mediaHelp(j) {
   const list = files.length ? ` ${files.length} file${files.length > 1 ? 's' : ''}: ${files.map(f => H.esc(f)).join(', ')}.` : ' No files yet.';
   if (H.mode?.() === 'cloud') {
     if (!j.media) return 'Name a folder for this Journey\'s audio, images and clips, save, then upload files here.';
-    return `Upload audio, images and clips to the cloud.${list}
+    const clips = files.filter(f => /\.(mp4|mov|m4v|webm)$/i.test(f));
+    const reframe = clips.length ? `<br>Clips: ${clips.map(f => `${H.esc(f)} <button type="button" class="small" data-reframe="${H.esc(f)}" data-folder="${H.esc(j.media)}" title="Change how this clip fills the round screen">Re-frame</button>`).join(' · ')}` : '';
+    return `Upload audio, images and clips to the cloud. Each video asks how to frame it for the round screen.${list}${reframe}
       <button type="button" class="small" id="media-upload-btn">Upload files…</button>
       <input type="file" id="media-upload" data-folder="${H.esc(j.media)}" multiple hidden accept=".mp4,.mov,.m4v,.webm,.mp3,.wav,.m4a,.aac,.jpg,.jpeg,.png,.gif,.txt,.json">`;
   }
